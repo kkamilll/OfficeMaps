@@ -88,6 +88,8 @@ export class OfficeCanvas {
   public showDimensions = true;
   public showZones = true;
   public showMinimap = true;
+  /** Tryb tylko do odczytu (rola viewer): zaznaczanie i przesuwanie widoku, bez edycji. */
+  public readOnly = false;
   public cableRouting: CableRoutingMode = 'orthogonal';
 
   public elements: MapElement[] = [];
@@ -223,7 +225,14 @@ export class OfficeCanvas {
   }
 
   public isArchitectural(type: string): boolean {
-    return type === 'wall' || type === 'wall_straight' || type === 'window_elem' || type === 'door';
+    return (
+      type === 'wall' ||
+      type === 'wall_straight' ||
+      type === 'glass_wall' ||
+      type === 'window_elem' ||
+      type === 'door' ||
+      type === 'door_double'
+    );
   }
 
   private getLayerPriority(el: MapElement): number {
@@ -741,7 +750,7 @@ export class OfficeCanvas {
   private getResizeHandlesForElement(el: MapElement): Array<{ id: string; lx: number; ly: number }> {
     const hw = el.width / 2;
     const hh = el.height / 2;
-    if (el.type === 'wall' || el.type === 'wall_straight' || el.type === 'window_elem') {
+    if (el.type === 'wall' || el.type === 'wall_straight' || el.type === 'glass_wall' || el.type === 'window_elem') {
       if (el.height > el.width) {
         return [
           { id: 'n', lx: 0, ly: -hh },
@@ -921,6 +930,16 @@ export class OfficeCanvas {
     }
 
     if (e.button !== 0) return;
+
+    if (this.readOnly) {
+      const hit = this.getElementAt(worldX, worldY, true) || this.getElementAt(worldX, worldY, false);
+      if (hit) this.selectElement(hit.id, false);
+      else this.selectElement(null, false);
+      this.isPanning = true;
+      this.startPanX = e.clientX - this.panX;
+      this.startPanY = e.clientY - this.panY;
+      return;
+    }
 
     if (this.currentTool === 'wall') {
       this.isDrawingWall = true;
@@ -1473,6 +1492,7 @@ export class OfficeCanvas {
 
   private handleDrop(e: DragEvent) {
     e.preventDefault();
+    if (this.readOnly) return;
     const assetType = e.dataTransfer?.getData('application/asset-type');
     if (assetType) {
       const { x: worldX, y: worldY } = this.screenToWorld(e.clientX, e.clientY);
@@ -1491,6 +1511,8 @@ export class OfficeCanvas {
       }
       return;
     }
+
+    if (this.readOnly && !(!e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'f')) return;
 
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
@@ -1884,6 +1906,58 @@ export class OfficeCanvas {
       return;
     }
 
+    if (el.type === 'glass_wall') {
+      const isVertical = h > w;
+      ctx.fillStyle = isLight ? 'rgba(20, 184, 166, 0.22)' : 'rgba(20, 184, 166, 0.25)';
+      ctx.strokeStyle = '#14b8a6';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(-w / 2, -h / 2, w, h, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = isLight ? '#0f766e' : '#5eead4';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([8, 4]);
+      ctx.beginPath();
+      if (isVertical) {
+        ctx.moveTo(0, -h / 2 + 3);
+        ctx.lineTo(0, h / 2 - 3);
+      } else {
+        ctx.moveTo(-w / 2 + 3, 0);
+        ctx.lineTo(w / 2 - 3, 0);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      return;
+    }
+
+    if (el.type === 'door_double') {
+      const r = Math.min(w / 2 - 2, h - 4);
+      const oy = h / 2 - 2;
+      const lx = -w / 2 + 2;
+      const rx = w / 2 - 2;
+      ctx.strokeStyle = isLight ? 'rgba(13, 148, 136, 0.5)' : 'rgba(16, 185, 129, 0.5)';
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(lx, oy, r, -Math.PI / 2, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rx, oy, r, Math.PI, -Math.PI / 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.strokeStyle = isLight ? '#14181f' : '#e5e7eb';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(lx, oy); ctx.lineTo(lx, oy - r);
+      ctx.moveTo(rx, oy); ctx.lineTo(rx, oy - r);
+      ctx.stroke();
+      return;
+    }
+
     if (el.type === 'window_elem') {
       const isVertical = h > w;
       ctx.fillStyle = isLight ? '#ccfbf1' : '#0f3d3a';
@@ -1948,6 +2022,31 @@ export class OfficeCanvas {
 
     if (this.isArchitectural(el.type)) {
       this.renderArchitectural(ctx, el, isLight);
+    } else if (el.type === 'text_note') {
+      const accent = String(el.props?.borderColor || '#f59e0b');
+      ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.95)' : 'rgba(24, 28, 36, 0.94)';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(-el.width / 2, -el.height / 2, el.width, el.height, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.roundRect(-el.width / 2, -el.height / 2, 5, el.height, [7, 0, 0, 7]);
+      ctx.fill();
+
+      ctx.fillStyle = isLight ? '#14181f' : '#f3f5f8';
+      ctx.font = '600 11px "Plus Jakarta Sans", Inter, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(-el.width / 2 + 12, -el.height / 2 + 4, el.width - 20, el.height - 8);
+      ctx.clip();
+      ctx.fillText(String(el.props?.label || 'Notatka'), -el.width / 2 + 14, 0);
+      ctx.restore();
     } else {
       if (def?.isITAsset || el.type.startsWith('desk_') || el.type === 'conf_table') {
         ctx.shadowColor = isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(0, 0, 0, 0.45)';

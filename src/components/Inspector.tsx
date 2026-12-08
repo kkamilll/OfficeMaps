@@ -19,7 +19,13 @@ interface InspectorProps {
   onDelete: () => void;
   onAlign: (dir: AlignDirection) => void;
   onDistribute: (axis: 'h' | 'v') => void;
+  readOnly?: boolean;
 }
+
+const LABELED_TYPES = new Set([
+  'conf_table', 'round_table', 'reception_desk', 'sofa_lounge', 'cabinet_storage',
+  'kitchenette', 'stairs', 'elevator', 'fire_extinguisher'
+]);
 
 const ZONE_SWATCHES = ['#10b981', '#14b8a6', '#f59e0b', '#8b5cf6', '#f43f5e', '#3b82f6'];
 
@@ -48,7 +54,8 @@ export const Inspector: React.FC<InspectorProps> = ({
   onToggleLock,
   onDelete,
   onAlign,
-  onDistribute
+  onDistribute,
+  readOnly = false
 }) => {
   const itCount = allElements.filter((e) => ASSET_DEFINITIONS[e.type]?.isITAsset).length;
 
@@ -117,8 +124,7 @@ export const Inspector: React.FC<InspectorProps> = ({
       return (
         <div className="inspector-empty-state">
           <div className="empty-icon">◫</div>
-          <h3>Inspektor obiektu</h3>
-          <p>Kliknij urządzenie, ścianę, strefę lub kabel na mapie, aby edytować parametry. Prawy przycisk otwiera szybkie menu.</p>
+          <p>Zaznacz obiekt na mapie.</p>
           <div className="inspector-stats-row">
             <div className="stat-pill"><strong>{itCount}</strong> urządzeń IT</div>
             <div className="stat-pill"><strong>{allCables.length}</strong> połączeń</div>
@@ -286,7 +292,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           </>
         )}
 
-        {el.type === 'lan_wall_socket' && (
+        {(el.type === 'lan_wall_socket' || el.type === 'floor_box') && (
           <>
             <div className="form-group">
               <label>Oznaczenie gniazda</label>
@@ -365,9 +371,44 @@ export const Inspector: React.FC<InspectorProps> = ({
           </>
         )}
 
-        {(el.type.startsWith('desk_') || el.type === 'conf_table') && (
+        {el.type === 'text_note' && (
+          <>
+            <div className="form-group">
+              <label>Treść</label>
+              <input
+                type="text"
+                className="form-input"
+                value={String(p.label || '')}
+                onChange={(e) => onUpdateElementProp('label', e.target.value)}
+              />
+            </div>
+            <div className="form-group">
+              <label>Kolor</label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {ZONE_SWATCHES.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => onUpdateElementProp('borderColor', hex)}
+                    style={{
+                      width: 24,
+                      height: 24,
+                      borderRadius: 6,
+                      background: hex,
+                      border: p.borderColor === hex ? '2px solid #fff' : '1px solid rgba(255,255,255,0.2)',
+                      cursor: 'pointer'
+                    }}
+                    title={hex}
+                  />
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+
+        {(el.type.startsWith('desk_') || LABELED_TYPES.has(el.type)) && (
           <div className="form-group">
-            <label>Etykieta mebla / stanowiska</label>
+            <label>Etykieta</label>
             <input
               type="text"
               className="form-input"
@@ -439,7 +480,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               style={{ width: '100%', justifyContent: 'center' }}
               onClick={onToggleLock}
             >
-              {el.locked ? '🔓 Odblokuj' : '🔒 Zablokuj'}
+              {el.locked ? 'Odblokuj' : 'Zablokuj'}
             </button>
           </div>
         </div>
@@ -482,7 +523,9 @@ export const Inspector: React.FC<InspectorProps> = ({
         </button>
       </div>
       <div id="inspector-content" className="inspector-content">
-        {renderBody()}
+        <fieldset className="inspector-fieldset" disabled={readOnly}>
+          {renderBody()}
+        </fieldset>
       </div>
     </aside>
   );

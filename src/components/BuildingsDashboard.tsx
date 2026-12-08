@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../services/api';
-import { DEMO_OFFICE_TEMPLATE, DEVICE_STATUSES } from '../data/assets';
+import { ASSET_DEFINITIONS, DEMO_OFFICE_TEMPLATE, DEVICE_STATUSES } from '../data/assets';
 import type {
+  AuthUser,
   BuildingWithFloors,
   FloorPreviewItem,
   FloorSummary,
@@ -10,19 +11,22 @@ import type {
 } from '../types/map';
 
 interface BuildingsDashboardProps {
-  username: string;
+  user: AuthUser;
   isLightTheme: boolean;
   onToggleTheme: () => void;
   onLogout: () => void;
   onOpenFloor: (roomId: string, focusElementId?: string) => void;
+  onOpenUsers: () => void;
+  onOpenHelp: () => void;
 }
+
+const ROLE_NAMES: Record<string, string> = { admin: 'Admin', editor: 'Edytor', viewer: 'Podgląd' };
 
 const FloorMiniPreview: React.FC<{ items: FloorPreviewItem[] }> = ({ items }) => {
   if (!items || items.length === 0) {
     return (
       <div className="floor-thumb-empty">
-        <span>📐</span>
-        <span>Pusty rzut — kliknij, aby zaprojektować</span>
+        <span>Pusty rzut</span>
       </div>
     );
   }
@@ -60,7 +64,7 @@ const FloorMiniPreview: React.FC<{ items: FloorPreviewItem[] }> = ({ items }) =>
             />
           );
         }
-        if (it.t === 'wall' || it.t === 'wall_straight' || it.t === 'window_elem' || it.t === 'door') {
+        if (it.t === 'wall' || it.t === 'wall_straight' || it.t === 'window_elem' || it.t === 'door' || it.t === 'glass_wall' || it.t === 'door_double') {
           return (
             <rect
               key={idx}
@@ -68,11 +72,11 @@ const FloorMiniPreview: React.FC<{ items: FloorPreviewItem[] }> = ({ items }) =>
               y={it.y}
               width={Math.max(8, it.w)}
               height={Math.max(8, it.h)}
-              fill={it.t === 'window_elem' ? '#14b8a6' : '#64748b'}
+              fill={it.t === 'window_elem' || it.t === 'glass_wall' ? '#14b8a6' : '#64748b'}
             />
           );
         }
-        const isIT = ['pc_workstation', 'laptop', 'dual_monitor', 'server_rack', 'network_switch', 'wifi_ap', 'ups_battery', 'printer', 'voip_phone'].includes(it.t);
+        const isIT = !!ASSET_DEFINITIONS[it.t]?.isITAsset;
         if (isIT) {
           const color = (it.s && DEVICE_STATUSES[it.s as keyof typeof DEVICE_STATUSES]?.color) || '#10b981';
           return (
@@ -104,12 +108,15 @@ const FloorMiniPreview: React.FC<{ items: FloorPreviewItem[] }> = ({ items }) =>
 };
 
 export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
-  username,
+  user,
   isLightTheme,
   onToggleTheme,
   onLogout,
-  onOpenFloor
+  onOpenFloor,
+  onOpenUsers,
+  onOpenHelp
 }) => {
+  const canEdit = user.role !== 'viewer';
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -295,7 +302,7 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
             <span className="logo-mark">◫</span>
             <span>Office IT Maps</span>
           </div>
-          <span className="badge-tag">Budynki i piętra</span>
+          <span className="badge-tag">Budynki</span>
         </div>
 
         <div className="header-center">
@@ -315,7 +322,7 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
                   }
                 }}
                 onChange={(e) => { setSearchQ(e.target.value); setSearchFocused(true); }}
-                placeholder="Szukaj pracownika, IP, S/N we wszystkich budynkach..."
+                placeholder="Szukaj: pracownik, IP, S/N"
               />
               {searchQ && (
                 <button type="button" className="search-clear-btn" onClick={() => setSearchQ('')}>
@@ -356,19 +363,27 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
         </div>
 
         <div className="header-right">
-          <button
-            className="btn btn-primary"
-            onClick={() =>
-              setBuildingModal({ mode: 'create', name: '', address: '', description: '' })
-            }
-          >
-            + Nowy budynek
+          {canEdit && (
+            <button
+              className="btn btn-primary"
+              onClick={() =>
+                setBuildingModal({ mode: 'create', name: '', address: '', description: '' })
+              }
+            >
+              + Budynek
+            </button>
+          )}
+          <button className="btn btn-secondary" onClick={onOpenUsers} title="Konta użytkowników">
+            Konta
           </button>
-          <button className="btn btn-secondary" onClick={onToggleTheme} title="Przełącz motyw jasny/ciemny">
+          <button className="btn btn-secondary" onClick={onOpenHelp} title="Legenda i skróty">
+            ?
+          </button>
+          <button className="btn btn-secondary" onClick={onToggleTheme} title="Motyw">
             {isLightTheme ? 'Ciemny' : 'Jasny'}
           </button>
-          <button className="btn btn-secondary" onClick={onLogout} title="Wyloguj">
-            Wyloguj ({username})
+          <button className="btn btn-secondary" onClick={onLogout} title={`Wyloguj (${ROLE_NAMES[user.role] || user.role})`}>
+            Wyloguj ({user.username})
           </button>
         </div>
       </header>
@@ -379,40 +394,35 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
         {overview && (
           <section className="dashboard-kpi-grid">
             <div className="kpi-card">
-              <span className="kpi-icon">🏢</span>
               <div>
                 <div className="kpi-value">{overview.summary.buildings}</div>
                 <div className="kpi-label">Budynki</div>
               </div>
             </div>
             <div className="kpi-card">
-              <span className="kpi-icon">🗺️</span>
               <div>
                 <div className="kpi-value">{overview.summary.floors}</div>
-                <div className="kpi-label">Piętra i rzuty</div>
+                <div className="kpi-label">Piętra</div>
               </div>
             </div>
             <div className="kpi-card">
-              <span className="kpi-icon">💻</span>
               <div>
                 <div className="kpi-value">{overview.summary.itAssets}</div>
                 <div className="kpi-label">
-                  Urządzenia IT ({overview.summary.active} akt.
-                  {overview.summary.repair > 0 ? `, ${overview.summary.repair} serwis` : ''})
+                  Urządzenia IT{overview.summary.repair > 0 ? ` · ${overview.summary.repair} w serwisie` : ''}
                 </div>
               </div>
             </div>
             <div className="kpi-card">
-              <span className="kpi-icon">🔌</span>
               <div>
                 <div className="kpi-value">{overview.summary.cables}</div>
-                <div className="kpi-label">Połączenia kablowe</div>
+                <div className="kpi-label">Kable</div>
               </div>
             </div>
           </section>
         )}
 
-        {loading && <div className="dashboard-state">Ładowanie budynków i pięter...</div>}
+        {loading && <div className="dashboard-state">Ładowanie...</div>}
         {error && <div className="auth-error">{error}</div>}
 
         {/* LISTA BUDYNKÓW */}
@@ -421,7 +431,7 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
             <section key={building.id} className="building-section">
               <div className="building-header">
                 <div className="building-title-group">
-                  <h2>🏢 {building.name}</h2>
+                  <h2>{building.name}</h2>
                   {(building.address || building.description) && (
                     <p className="building-meta">
                       {building.address}
@@ -431,6 +441,7 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
                   )}
                 </div>
 
+                {canEdit && (
                 <div className="building-actions">
                   <button
                     className="btn btn-primary"
@@ -446,7 +457,7 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
                       })
                     }
                   >
-                    + Dodaj piętro
+                    + Piętro
                   </button>
                   <button
                     className="btn btn-secondary"
@@ -461,7 +472,7 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
                     }
                     title="Edytuj budynek"
                   >
-                    ✏️
+                    Edytuj
                   </button>
                   {overview.buildings.length > 1 && (
                     <button
@@ -469,16 +480,15 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
                       onClick={() => handleDeleteBuilding(building)}
                       title="Usuń budynek"
                     >
-                      🗑️
+                      Usuń
                     </button>
                   )}
                 </div>
+                )}
               </div>
 
               {building.floors.length === 0 ? (
-                <div className="floors-empty">
-                  Brak pięter w tym budynku. Kliknij <strong>+ Dodaj piętro</strong>, aby utworzyć pierwszy rzut.
-                </div>
+                <div className="floors-empty">Brak pięter.</div>
               ) : (
                 <div className="floors-grid">
                   {building.floors.map((floor) => (
@@ -486,7 +496,7 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
                       <div
                         className="floor-card-thumb"
                         onClick={() => onOpenFloor(floor.id)}
-                        title="Kliknij, aby otworzyć edytor mapy"
+                        title="Otwórz"
                       >
                         <FloorMiniPreview items={floor.preview} />
                         <span className="floor-level-pill">{formatFloorBadge(floor.floorNumber)}</span>
@@ -499,20 +509,21 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
                         {floor.description && <p className="floor-card-desc">{floor.description}</p>}
 
                         <div className="floor-card-stats">
-                          <span>💻 {floor.stats.itAssets} IT</span>
-                          <span>🔌 {floor.stats.cables} kabli</span>
+                          <span>{floor.stats.itAssets} IT</span>
+                          <span>{floor.stats.cables} kabli</span>
                           {floor.stats.repair > 0 && (
-                            <span style={{ color: 'var(--accent-amber)' }}>🟠 {floor.stats.repair} serwis</span>
+                            <span style={{ color: 'var(--accent-amber)' }}>{floor.stats.repair} w serwisie</span>
                           )}
                         </div>
 
                         <div className="floor-card-footer">
                           <button className="btn btn-primary floor-open-btn" onClick={() => onOpenFloor(floor.id)}>
-                            🗺️ Otwórz mapę
+                            Otwórz
                           </button>
+                          {canEdit && (
                           <div className="floor-card-mini-actions">
                             <button className="btn-icon" title="Duplikuj piętro" onClick={() => handleDuplicateFloor(floor)}>
-                              📑
+                              ⧉
                             </button>
                             <button
                               className="btn-icon"
@@ -530,12 +541,13 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
                                 })
                               }
                             >
-                              ✏️
+                              ✎
                             </button>
                             <button className="btn-icon" title="Usuń piętro" onClick={() => handleDeleteFloor(floor)}>
-                              🗑️
+                              &times;
                             </button>
                           </div>
+                          )}
                         </div>
                       </div>
                     </article>
@@ -552,7 +564,7 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
           <div className="modal-window modal-small">
             <div className="modal-header">
               <div className="modal-title">
-                {buildingModal.mode === 'create' ? '🏢 Nowy budynek' : '✏️ Edycja budynku'}
+                {buildingModal.mode === 'create' ? 'Nowy budynek' : 'Edycja budynku'}
               </div>
               <button className="btn-icon" style={{ border: 'none' }} onClick={() => setBuildingModal(null)}>
                 &times;
@@ -605,7 +617,7 @@ export const BuildingsDashboard: React.FC<BuildingsDashboardProps> = ({
           <div className="modal-window modal-small">
             <div className="modal-header">
               <div className="modal-title">
-                {floorModal.mode === 'create' ? '🗺️ Nowe piętro / rzut' : '✏️ Edycja piętra'}
+                {floorModal.mode === 'create' ? 'Nowe piętro' : 'Edycja piętra'}
               </div>
               <button className="btn-icon" style={{ border: 'none' }} onClick={() => setFloorModal(null)}>
                 &times;

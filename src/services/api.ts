@@ -2,9 +2,11 @@ import type {
   AuthSessionState,
   BuildingWithFloors,
   GlobalSearchResult,
+  ManagedUser,
   OverviewResponse,
   Room,
-  RoomStatePayload
+  RoomStatePayload,
+  UserRole
 } from '../types/map';
 
 class ApiClient {
@@ -64,6 +66,36 @@ class ApiClient {
   async logout(): Promise<void> {
     await this.request('/api/auth/logout', { method: 'POST' });
     this.setCsrfToken(null);
+  }
+
+  async changeOwnPassword(currentPassword: string, newPassword: string): Promise<void> {
+    await this.request('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword })
+    });
+  }
+
+  async getUsers(): Promise<ManagedUser[]> {
+    const data = await this.request<{ users: ManagedUser[] }>('/api/users');
+    return data.users;
+  }
+
+  async createUser(payload: { username: string; password: string; role: UserRole }): Promise<ManagedUser> {
+    return this.request<ManagedUser>('/api/users', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  }
+
+  async updateUser(id: number, payload: { role?: UserRole; password?: string }): Promise<void> {
+    await this.request(`/api/users/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+  }
+
+  async deleteUser(id: number): Promise<void> {
+    await this.request(`/api/users/${id}`, { method: 'DELETE' });
   }
 
   async getOverview(): Promise<OverviewResponse> {

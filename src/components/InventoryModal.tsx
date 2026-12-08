@@ -9,6 +9,7 @@ interface InventoryModalProps {
   onFocusElement: (id: string) => void;
   onRemoveElement: (id: string) => void;
   onExportCSV: () => void;
+  readOnly?: boolean;
 }
 
 export const InventoryModal: React.FC<InventoryModalProps> = ({
@@ -17,7 +18,8 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   onClose,
   onFocusElement,
   onRemoveElement,
-  onExportCSV
+  onExportCSV,
+  readOnly = false
 }) => {
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -58,8 +60,8 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
       <div className="modal-window">
         <div className="modal-header">
           <div className="modal-title">
-            <span>📋 Ewidencja Sprzętu Komputerowego i Peryferii</span>
-            <span className="badge-tag">{filtered.length} z {itAssets.length} urządzeń</span>
+            <span>Ewidencja sprzętu IT</span>
+            <span className="badge-tag">{filtered.length} / {itAssets.length}</span>
           </div>
           <button className="btn-icon" style={{ border: 'none', fontSize: '1.2rem' }} onClick={onClose}>
             &times;
@@ -94,14 +96,14 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               onChange={(e) => setStatusFilter(e.target.value)}
             >
               <option value="all">Wszystkie statusy</option>
-              <option value="active">🟢 Tylko aktywne</option>
-              <option value="repair">🟠 W naprawie</option>
-              <option value="spare">🔵 Zapasowe</option>
-              <option value="decommissioned">⚪ Wycofane</option>
+              <option value="active">Aktywne</option>
+              <option value="repair">W naprawie</option>
+              <option value="spare">Zapasowe</option>
+              <option value="decommissioned">Wycofane</option>
             </select>
           </div>
           <button className="btn btn-primary" onClick={onExportCSV}>
-            📊 Eksportuj do CSV (Excel)
+            Eksport CSV
           </button>
         </div>
 
@@ -157,25 +159,27 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       <td data-label="Akcje" className="table-actions">
                         <button
                           className="btn-icon-small"
-                          title="Pokaż na rzucie biura"
+                          title="Pokaż na mapie"
                           onClick={() => {
                             onClose();
                             onFocusElement(el.id);
                           }}
                         >
-                          🎯
+                          ⌖
                         </button>
-                        <button
-                          className="btn-icon-small"
-                          title="Usuń z mapy"
-                          onClick={() => {
-                            if (confirm(`Czy na pewno usunąć "${p.employee || def?.name || el.type}"?`)) {
-                              onRemoveElement(el.id);
-                            }
-                          }}
-                        >
-                          🗑️
-                        </button>
+                        {!readOnly && (
+                          <button
+                            className="btn-icon-small"
+                            title="Usuń z mapy"
+                            onClick={() => {
+                              if (confirm(`Czy na pewno usunąć "${p.employee || def?.name || el.type}"?`)) {
+                                onRemoveElement(el.id);
+                              }
+                            }}
+                          >
+                            &times;
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );

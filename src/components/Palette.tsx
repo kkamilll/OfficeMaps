@@ -7,6 +7,7 @@ interface PaletteProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onAddAsset: (type: string) => void;
+  readOnly?: boolean;
 }
 
 const TABS: Array<{ id: AssetCategoryId; label: string }> = [
@@ -18,11 +19,17 @@ const TABS: Array<{ id: AssetCategoryId; label: string }> = [
   { id: 'zones', label: 'Strefy' }
 ];
 
+const COUNTS = Object.values(ASSET_DEFINITIONS).reduce<Record<string, number>>((acc, d) => {
+  acc[d.category] = (acc[d.category] || 0) + 1;
+  return acc;
+}, {});
+
 export const Palette: React.FC<PaletteProps> = ({
   collapsed,
   mobileOpen,
   onCloseMobile,
-  onAddAsset
+  onAddAsset,
+  readOnly = false
 }) => {
   const [activeCategory, setActiveCategory] = useState<AssetCategoryId>('it_workstation');
   const [filterText, setFilterText] = useState('');
@@ -38,7 +45,7 @@ export const Palette: React.FC<PaletteProps> = ({
       className={`sidebar-palette${collapsed ? ' collapsed' : ''}${mobileOpen ? ' open' : ''}`}
     >
       <div className="palette-header-bar mobile-only">
-        <span>📦 Paleta obiektów</span>
+        <span>Obiekty</span>
         <button className="btn-icon" style={{ width: 28, height: 28 }} onClick={onCloseMobile}>
           &times;
         </button>
@@ -51,7 +58,7 @@ export const Palette: React.FC<PaletteProps> = ({
             className="form-input"
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
-            placeholder="Filtruj obiekty (np. biurko, switch)..."
+            placeholder="Szukaj obiektu..."
           />
           {filterText && (
             <button
@@ -75,10 +82,13 @@ export const Palette: React.FC<PaletteProps> = ({
               onClick={() => setActiveCategory(tab.id)}
             >
               {tab.label}
+              <span className="palette-tab-count">{COUNTS[tab.id] || 0}</span>
             </button>
           ))}
         </div>
       )}
+
+      {readOnly && <div className="palette-readonly-note">Tryb podglądu</div>}
 
       <div className="palette-content">
         <div className="palette-items-grid">
@@ -90,11 +100,11 @@ export const Palette: React.FC<PaletteProps> = ({
             items.map((def) => (
               <div
                 key={def.type}
-                className="palette-item-card"
-                draggable
-                title={`Przeciągnij lub kliknij, aby dodać: ${def.name}`}
+                className={`palette-item-card${readOnly ? ' disabled' : ''}`}
+                draggable={!readOnly}
+                title={def.name}
                 onDragStart={(e) => e.dataTransfer.setData('application/asset-type', def.type)}
-                onClick={() => onAddAsset(def.type)}
+                onClick={() => !readOnly && onAddAsset(def.type)}
               >
                 <div
                   className="palette-item-icon"

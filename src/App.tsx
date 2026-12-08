@@ -5,6 +5,7 @@ import { api } from './services/api';
 import {
   exportInventoryToCSV,
   exportMapToJSON,
+  exportMapToPDF,
   exportMapToPNG,
   importMapFromJSON
 } from './services/exporters';
@@ -13,6 +14,8 @@ import { BuildingsDashboard } from './components/BuildingsDashboard';
 import { Palette } from './components/Palette';
 import { Inspector } from './components/Inspector';
 import { InventoryModal } from './components/InventoryModal';
+import { UsersModal } from './components/UsersModal';
+import { HelpInfoModal } from './components/HelpInfoModal';
 import type {
   AuthSessionState,
   Cable,
@@ -82,6 +85,10 @@ export const App: React.FC = () => {
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [mobileDrawer, setMobileDrawer] = useState<'none' | 'palette' | 'inspector'>('none');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [usersOpen, setUsersOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [legendOpen, setLegendOpen] = useState(false);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [isLightTheme, setIsLightTheme] = useState(() => {
     try {
@@ -94,6 +101,9 @@ export const App: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
 
   const forceSync = useCallback(() => setTick((t) => t + 1), []);
+  const readOnly = session.user?.role === 'viewer';
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
 
   // 1. Sprawdź sesję przy starcie + nasłuchuj progu responsywnego (1024px)
   useEffect(() => {
@@ -109,7 +119,10 @@ export const App: React.FC = () => {
       if (!ev.matches) setMobileDrawer('none');
     };
     mq.addEventListener('change', onChange);
-    const closeMenus = () => setMoreMenuOpen(false);
+    const closeMenus = () => {
+      setMoreMenuOpen(false);
+      setExportMenuOpen(false);
+    };
     window.addEventListener('click', closeMenus);
     return () => {
       mq.removeEventListener('change', onChange);
@@ -152,7 +165,7 @@ export const App: React.FC = () => {
 
   const scheduleAutoSave = useCallback((roomId: string) => {
     const engine = engineRef.current;
-    if (!engine) return;
+    if (!engine || readOnlyRef.current) return;
     setSaveStatus('saving');
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
@@ -196,6 +209,7 @@ export const App: React.FC = () => {
     if (!session.authenticated || activePage !== 'editor' || !canvasElRef.current || !viewportRef.current) return;
 
     const engine = new OfficeCanvas(canvasElRef.current, viewportRef.current);
+    engine.readOnly = readOnlyRef.current;
     engineRef.current = engine;
 
     engine.onElementsChange = () => {
@@ -334,7 +348,7 @@ export const App: React.FC = () => {
   };
 
   const handleAddAsset = (type: string) => {
-    if (!engine) return;
+    if (!engine || readOnly) return;
     const rect = engine.canvas.getBoundingClientRect();
     const center = engine.screenToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
     engine.addElement(type, center.x, center.y);
@@ -355,7 +369,7 @@ export const App: React.FC = () => {
   };
 
   const handleUpdateElementProp = (field: string, value: string | number) => {
-    if (!engine) return;
+    if (!engine || readOnly) return;
     const el = engine.getFirstSelected();
     if (!el) return;
     if (field === 'width') el.width = Number(value);
@@ -368,7 +382,7 @@ export const App: React.FC = () => {
   };
 
   const handleUpdateCable = (patch: { type?: CableTypeId; label?: string }) => {
-    if (!engine) return;
+    if (!engine || readOnly) return;
     const cable = engine.getSelectedCable();
     if (!cable) return;
     if (patch.type) {
@@ -443,6 +457,8 @@ export const App: React.FC = () => {
     return (
       <AuthScreen
         needsSetup={session.needsSetup}
+        isLightTheme={isLightTheme}
+        onToggleTheme={() => setIsLightTheme((v) => !v)}
         onAuthenticated={(newSession) => setSession({ ...newSession, needsSetup: false })}
       />
     );
@@ -450,31 +466,37 @@ export const App: React.FC = () => {
 
   if (activePage === 'dashboard') {
     return (
-      <BuildingsDashboard
-        username={session.user?.username || 'admin'}
-        isLightTheme={isLightTheme}
-        onToggleTheme={() => setIsLightTheme((v) => !v)}
-        onLogout={handleLogout}
-        onOpenFloor={(roomId, focusElementId) => {
-          setCurrentRoomId(roomId);
-          currentRoomIdRef.current = roomId;
-          pendingFocusIdRef.current = focusElementId || null;
-          setActivePage('editor');
-        }}
-      />
+      <>
+        <BuildingsDashboard
+          user={session.user || { id: 0, username: 'admin', role: 'admin' }}
+          isLightTheme={isLightTheme}
+          onToggleTheme={() => setIsLightTheme((v) => !v)}
+          onLogout={handleLogout}
+          onOpenUsers={() => setUsersOpen(true)}
+          onOpenHelp={() => setHelpOpen(true)}
+          onOpenFloor={(roomId, focusElementId) => {
+            setCurrentRoomId(roomId);
+            currentRoomIdRef.current = roomId;
+            pendingFocusIdRef.current = focusElementId || null;
+            setActivePage('editor');
+          }}
+        />
+        {session.user && (
+          <UsersModal open={usersOpen} currentUser={session.user} onClose={() => setUsersOpen(false)} />
+        )}
+        <HelpInfoModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      </>
     );
   }
 
   const toolBannerText =
     tool === 'wall'
-      ? '🧱 Rysowanie ściany: przeciągnij na mapie, aby narysować odcinek • Alt = dowolny kąt • Esc = zakończ'
+      ? 'Ściana · przeciągnij · Esc kończy'
       : tool === 'room'
-        ? '⬜ Rysowanie pokoju: przeciągnij prostokąt, aby narysować 4 ściany naraz z metrażem m² • Esc = zakończ'
+        ? 'Pokój · przeciągnij prostokąt · Esc kończy'
         : tool === 'cable'
-          ? '🔌 Łączenie kablem: kliknij pierwsze urządzenie, a następnie drugie • Esc = anuluj'
-          : tool === 'pan'
-            ? '✋ Tryb przesuwania mapy: przeciągnij widok myszą • V = powrót do wskaźnika'
-            : null;
+          ? 'Kabel · kliknij dwa urządzenia · Esc anuluje'
+          : null;
 
   const vpRect = viewportRef.current?.getBoundingClientRect();
 
@@ -502,9 +524,12 @@ export const App: React.FC = () => {
                 <option key={r.id} value={r.id}>{r.name}</option>
               ))}
             </select>
-            <button className="btn-icon" title="Dodaj piętro lub budynek" onClick={handleAddRoom}>+</button>
+            {!readOnly && <button className="btn-icon" title="Dodaj piętro" onClick={handleAddRoom}>+</button>}
           </div>
 
+          {readOnly ? (
+            <span className="badge-tag">Podgląd</span>
+          ) : (
           <span
             className="badge-tag"
             style={
@@ -515,9 +540,10 @@ export const App: React.FC = () => {
                   : undefined
             }
           >
-            {saveStatus === 'saving' ? 'Zapisywanie...' : saveStatus === 'error' ? 'Błąd zapisu' : '● Zapisano'}
+            {saveStatus === 'saving' ? 'Zapis...' : saveStatus === 'error' ? 'Błąd zapisu' : 'Zapisano'}
           </span>
-          <span className="badge-tag">{itCount} IT</span>
+          )}
+          <span className="badge-tag hide-on-mobile">{itCount} IT</span>
         </div>
 
         {/* WYSZUKIWARKA */}
@@ -528,7 +554,7 @@ export const App: React.FC = () => {
               <input
                 type="text"
                 className="header-search-input"
-                placeholder="Szukaj na tym piętrze (pracownik, IP, S/N)..."
+                placeholder="Szukaj: pracownik, IP, S/N"
                 value={searchQuery}
                 onFocus={() => setSearchOpen(true)}
                 onBlur={() => setTimeout(() => setSearchOpen(false), 180)}
@@ -589,89 +615,80 @@ export const App: React.FC = () => {
           <button className="btn btn-secondary" onClick={() => setInventoryOpen(true)} title="Spis sprzętu IT">
             Ewidencja
           </button>
-          <button
-            className="btn btn-primary"
-            onClick={() => engine && exportMapToPNG(engine, currentRoomName, isLightTheme)}
-            title="Pobierz rzut PNG"
-          >
-            PNG
-          </button>
 
-          {/* Menu Więcej (JSON, Import, Szablon, Wyczyść, Motyw) */}
+          <div className="header-dropdown-wrap" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => { setExportMenuOpen((v) => !v); setMoreMenuOpen(false); }}
+            >
+              Eksport ▾
+            </button>
+            {exportMenuOpen && (
+              <div className="header-dropdown-menu">
+                <button className="ctx-menu-item" onClick={() => { setExportMenuOpen(false); if (engine) exportMapToPDF(engine, currentRoomName); }}>
+                  <span>PDF</span><span className="ctx-menu-shortcut">A4</span>
+                </button>
+                <button className="ctx-menu-item" onClick={() => { setExportMenuOpen(false); if (engine) exportMapToPNG(engine, currentRoomName, isLightTheme); }}>
+                  <span>PNG</span>
+                </button>
+                <button className="ctx-menu-item" onClick={() => { setExportMenuOpen(false); exportInventoryToCSV(allElements); }}>
+                  <span>CSV</span><span className="ctx-menu-shortcut">Excel</span>
+                </button>
+                <button className="ctx-menu-item" onClick={() => { setExportMenuOpen(false); exportMapToJSON(currentRoomName, allElements, allCables); }}>
+                  <span>JSON</span>
+                </button>
+                {!readOnly && (
+                  <>
+                    <div className="ctx-menu-divider" />
+                    <button className="ctx-menu-item" onClick={() => { setExportMenuOpen(false); fileInputRef.current?.click(); }}>
+                      <span>Wczytaj JSON</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="header-dropdown-wrap" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => setMoreMenuOpen((v) => !v)}
-              title="Więcej opcji projektu"
+              onClick={() => { setMoreMenuOpen((v) => !v); setExportMenuOpen(false); }}
+              title="Więcej"
             >
-              Więcej ▾
+              ⋯
             </button>
             {moreMenuOpen && (
               <div className="header-dropdown-menu">
-                <button
-                  className="ctx-menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    exportMapToJSON(currentRoomName, allElements, allCables);
-                  }}
-                >
-                  <span>Eksportuj kopię JSON</span>
+                <button className="ctx-menu-item" onClick={() => { setMoreMenuOpen(false); setUsersOpen(true); }}>
+                  <span>Konta</span>
                 </button>
-                <button
-                  className="ctx-menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    fileInputRef.current?.click();
-                  }}
-                >
-                  <span>Importuj z pliku JSON</span>
+                <button className="ctx-menu-item" onClick={() => { setMoreMenuOpen(false); setHelpOpen(true); }}>
+                  <span>Legenda i skróty</span>
                 </button>
+                <button className="ctx-menu-item" onClick={() => { setMoreMenuOpen(false); setIsLightTheme((v) => !v); }}>
+                  <span>{isLightTheme ? 'Motyw ciemny' : 'Motyw jasny'}</span>
+                </button>
+                {!readOnly && (
+                  <>
+                    <div className="ctx-menu-divider" />
+                    <button className="ctx-menu-item" onClick={() => { setMoreMenuOpen(false); handleLoadDemo(); }}>
+                      <span>Przykładowe biuro</span>
+                    </button>
+                    <button className="ctx-menu-item danger" onClick={() => { setMoreMenuOpen(false); handleClearCanvas(); }}>
+                      <span>Wyczyść rzut</span>
+                    </button>
+                  </>
+                )}
                 <div className="ctx-menu-divider" />
-                <button
-                  className="ctx-menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    handleLoadDemo();
-                  }}
-                >
-                  <span>Załaduj przykładowe biuro</span>
-                </button>
-                <button
-                  className="ctx-menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setIsLightTheme((v) => !v);
-                  }}
-                >
-                  <span>Motyw: {isLightTheme ? 'Przełącz na ciemny' : 'Przełącz na jasny'}</span>
-                </button>
-                <div className="ctx-menu-divider" />
-                <button
-                  className="ctx-menu-item danger"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    handleClearCanvas();
-                  }}
-                >
-                  <span>Wyczyść cały rzut</span>
+                <button className="ctx-menu-item" onClick={() => { setMoreMenuOpen(false); handleLogout(); }}>
+                  <span>Wyloguj</span><span className="ctx-menu-shortcut">{session.user?.username}</span>
                 </button>
               </div>
             )}
           </div>
           <input ref={fileInputRef} type="file" accept=".json" className="hidden" onChange={handleImportJson} />
-
-          <button
-            className="btn btn-secondary hide-on-mobile"
-            onClick={() => setIsLightTheme((v) => !v)}
-            title="Przełącz motyw"
-          >
-            {isLightTheme ? 'Ciemny' : 'Jasny'}
-          </button>
-
-          <button className="btn btn-secondary" onClick={handleLogout} title={`Wyloguj (${session.user?.username})`}>
-            Wyloguj
-          </button>
         </div>
       </header>
 
@@ -685,14 +702,14 @@ export const App: React.FC = () => {
               else setPaletteCollapsed((c) => !c);
             }}
           >
-            📦 Paleta
+            Obiekty
           </button>
           {isCompact && (
             <button
               className={`tool-btn${mobileDrawer === 'inspector' ? ' active' : ''}`}
               onClick={() => setMobileDrawer((d) => (d === 'inspector' ? 'none' : 'inspector'))}
             >
-              ⚙️ Właściwości
+              Właściwości
             </button>
           )}
         </div>
@@ -701,29 +718,33 @@ export const App: React.FC = () => {
 
         <div className="toolbar-group">
           <button className={`tool-btn${tool === 'select' ? ' active' : ''}`} onClick={() => engine?.setTool('select')} title="Wskaźnik (V)">
-            🖱️ Wskaźnik
+            Wskaźnik
           </button>
           <button className={`tool-btn${tool === 'pan' ? ' active' : ''}`} onClick={() => engine?.setTool('pan')} title="Przesuwanie (H)">
-            ✋ Przesuń
+            Rączka
           </button>
-          <button className={`tool-btn${tool === 'wall' ? ' active' : ''}`} onClick={() => engine?.setTool('wall')} title="Rysuj pojedynczą ścianę (W)">
-            🧱 Ściana
-          </button>
-          <button className={`tool-btn${tool === 'room' ? ' active' : ''}`} onClick={() => engine?.setTool('room')} title="Narysuj cały pokój — 4 ściany naraz (B)">
-            ⬜ Pokój
-          </button>
-          <button
-            className={`tool-btn${tool === 'cable' ? ' active' : ''}`}
-            onClick={() => {
-              if (engine) {
-                engine.cableType = cableType;
-                engine.setTool('cable');
-              }
-            }}
-            title="Połącz kablem (C)"
-          >
-            🔌 Kabel
-          </button>
+          {!readOnly && (
+            <>
+              <button className={`tool-btn${tool === 'wall' ? ' active' : ''}`} onClick={() => engine?.setTool('wall')} title="Ściana (W)">
+                Ściana
+              </button>
+              <button className={`tool-btn${tool === 'room' ? ' active' : ''}`} onClick={() => engine?.setTool('room')} title="Pokój (B)">
+                Pokój
+              </button>
+              <button
+                className={`tool-btn${tool === 'cable' ? ' active' : ''}`}
+                onClick={() => {
+                  if (engine) {
+                    engine.cableType = cableType;
+                    engine.setTool('cable');
+                  }
+                }}
+                title="Kabel (C)"
+              >
+                Kabel
+              </button>
+            </>
+          )}
         </div>
 
         {tool === 'cable' && (
@@ -738,10 +759,10 @@ export const App: React.FC = () => {
                 if (engine) engine.cableType = val;
               }}
             >
-              <option value="lan">🔵 LAN (RJ45)</option>
-              <option value="fiber">🟣 Światłowód</option>
-              <option value="power">🔴 Zasilanie</option>
-              <option value="hdmi">🟡 HDMI/DP</option>
+              <option value="lan">LAN</option>
+              <option value="fiber">Światłowód</option>
+              <option value="power">Zasilanie</option>
+              <option value="hdmi">HDMI/DP</option>
             </select>
             <button
               className="tool-btn active"
@@ -755,7 +776,7 @@ export const App: React.FC = () => {
                 }
               }}
             >
-              {cableRouting === 'orthogonal' ? '📐 90°' : '〰️ Łuk'}
+              {cableRouting === 'orthogonal' ? '90°' : 'Łuk'}
             </button>
           </div>
         )}
@@ -779,19 +800,25 @@ export const App: React.FC = () => {
               {label}
             </button>
           ))}
+          <button className={`tool-btn${legendOpen ? ' active' : ''}`} onClick={() => setLegendOpen((v) => !v)}>
+            Legenda
+          </button>
         </div>
 
-        <div className="toolbar-divider" />
-
-        <div className="toolbar-group">
-          <button className="btn-icon" title="Cofnij (Ctrl+Z)" onClick={() => engine?.undo()}>↩️</button>
-          <button className="btn-icon" title="Ponów (Ctrl+Y)" onClick={() => engine?.redo()}>↪️</button>
-          <button className="btn-icon" title="Obróć -45°" onClick={() => engine?.rotateSelected(-45)}>↺</button>
-          <button className="btn-icon" title="Obróć +45°" onClick={() => engine?.rotateSelected(45)}>↻</button>
-          <button className="btn-icon" title="Duplikuj (Ctrl+D)" onClick={() => engine?.duplicateSelected()}>📑</button>
-          <button className="btn-icon" title="Zablokuj/Odblokuj (L)" onClick={() => engine?.toggleLockSelected()}>🔒</button>
-          <button className="btn-icon" title="Usuń (Delete)" onClick={() => engine?.removeSelected()}>🗑️</button>
-        </div>
+        {!readOnly && (
+          <>
+            <div className="toolbar-divider" />
+            <div className="toolbar-group">
+              <button className="btn-icon" title="Cofnij (Ctrl+Z)" onClick={() => engine?.undo()}>↶</button>
+              <button className="btn-icon" title="Ponów (Ctrl+Y)" onClick={() => engine?.redo()}>↷</button>
+              <button className="btn-icon" title="Obróć -45°" onClick={() => engine?.rotateSelected(-45)}>↺</button>
+              <button className="btn-icon" title="Obróć +45°" onClick={() => engine?.rotateSelected(45)}>↻</button>
+              <button className="btn-icon" title="Duplikuj (Ctrl+D)" onClick={() => engine?.duplicateSelected()}>⧉</button>
+              <button className="btn-icon" title="Zablokuj / odblokuj (L)" onClick={() => engine?.toggleLockSelected()}>⌂</button>
+              <button className="btn-icon" title="Usuń (Delete)" onClick={() => engine?.removeSelected()}>✕</button>
+            </div>
+          </>
+        )}
 
         {!isCompact && (
           <button
@@ -799,7 +826,7 @@ export const App: React.FC = () => {
             style={{ marginLeft: 'auto' }}
             onClick={() => setInspectorCollapsed((c) => !c)}
           >
-            ⚙️ Właściwości
+            Właściwości
           </button>
         )}
       </div>
@@ -815,6 +842,7 @@ export const App: React.FC = () => {
           mobileOpen={mobileDrawer === 'palette'}
           onCloseMobile={() => setMobileDrawer('none')}
           onAddAsset={handleAddAsset}
+          readOnly={readOnly}
         />
 
         {/* CENTRUM: MAPA + HUD */}
@@ -822,6 +850,29 @@ export const App: React.FC = () => {
           <canvas id="office-canvas" ref={canvasElRef} />
 
           {toolBannerText && <div className="map-tool-banner">{toolBannerText}</div>}
+
+          {legendOpen && (
+            <div className="map-floating-legend">
+              {Object.values(CABLE_TYPES).map((ct) => (
+                <div key={ct.id} className="legend-row">
+                  <span
+                    className="legend-cable-sample"
+                    style={{ borderBottomColor: ct.color, borderBottomStyle: ct.dash.length ? 'dashed' : 'solid' }}
+                  />
+                  <span>{ct.name}</span>
+                </div>
+              ))}
+              <div className="ctx-menu-divider" />
+              {Object.values(DEVICE_STATUSES).map((st) => (
+                <div key={st.id} className="legend-row">
+                  <span className="status-dot" style={{ background: st.color, width: 8, height: 8 }} />
+                  <span>{st.name}</span>
+                </div>
+              ))}
+              <div className="ctx-menu-divider" />
+              <div className="text-muted small">1 kratka = 0,5 m</div>
+            </div>
+          )}
 
           <div className="canvas-status-bar">
             <span className="hud-mono">
@@ -857,7 +908,7 @@ export const App: React.FC = () => {
             <button className="hud-btn" onClick={() => engine?.zoomIn()} title="Powiększ">+</button>
             <div className="hud-btn-divider" />
             <button className="hud-btn hud-btn-fit" onClick={() => engine?.fitToContent(true)} title="Dopasuj plan (F)">
-              ⛶ Dopasuj
+              ⛶
             </button>
           </div>
 
@@ -920,50 +971,54 @@ export const App: React.FC = () => {
               }}
               onClick={(e) => e.stopPropagation()}
             >
-              {contextMenu.element ? (
+              {contextMenu.element && !readOnly ? (
                 <>
                   <button className="ctx-menu-item" onClick={() => { if (engine) { engine.setTool('cable'); engine.cableStartElementId = contextMenu.element!.id; engine.render(); } setContextMenu(null); }}>
-                    <span>🔌 Połącz kablem</span><span className="ctx-menu-shortcut">C</span>
+                    <span>Połącz kablem</span><span className="ctx-menu-shortcut">C</span>
                   </button>
                   <button className="ctx-menu-item" onClick={() => { engine?.rotateSelected(45); setContextMenu(null); }}>
-                    <span>↻ Obróć o 45°</span><span className="ctx-menu-shortcut">R</span>
+                    <span>Obróć o 45°</span><span className="ctx-menu-shortcut">R</span>
                   </button>
                   <button className="ctx-menu-item" onClick={() => { engine?.copySelected(); setContextMenu(null); }}>
-                    <span>Kopiuj do schowka</span><span className="ctx-menu-shortcut">Ctrl+C</span>
+                    <span>Kopiuj</span><span className="ctx-menu-shortcut">Ctrl+C</span>
                   </button>
                   <button className="ctx-menu-item" onClick={() => { engine?.duplicateSelected(); setContextMenu(null); }}>
                     <span>Duplikuj</span><span className="ctx-menu-shortcut">Ctrl+D</span>
                   </button>
                   <button className="ctx-menu-item" onClick={() => { engine?.toggleLockSelected(); setContextMenu(null); }}>
-                    <span>{contextMenu.element.locked ? '🔓 Odblokuj' : '🔒 Zablokuj'}</span><span className="ctx-menu-shortcut">L</span>
+                    <span>{contextMenu.element.locked ? 'Odblokuj' : 'Zablokuj'}</span><span className="ctx-menu-shortcut">L</span>
                   </button>
                   <div className="ctx-menu-divider" />
                   <button className="ctx-menu-item" onClick={() => { engine?.bringToFront(contextMenu.element!.id); setContextMenu(null); }}>
-                    <span>⬆️ Na wierzch</span>
+                    <span>Na wierzch</span>
                   </button>
                   <button className="ctx-menu-item" onClick={() => { engine?.sendToBack(contextMenu.element!.id); setContextMenu(null); }}>
-                    <span>⬇️ Pod spód</span>
+                    <span>Pod spód</span>
                   </button>
                   <div className="ctx-menu-divider" />
                   <button className="ctx-menu-item danger" onClick={() => { engine?.removeSelected(); setContextMenu(null); }}>
-                    <span>🗑️ Usuń</span><span className="ctx-menu-shortcut">Del</span>
+                    <span>Usuń</span><span className="ctx-menu-shortcut">Del</span>
                   </button>
                 </>
-              ) : contextMenu.cable ? (
+              ) : contextMenu.cable && !readOnly ? (
                 <button className="ctx-menu-item danger" onClick={() => { engine?.removeCable(contextMenu.cable!.id); setContextMenu(null); }}>
-                  <span>🗑️ Usuń kabel</span><span className="ctx-menu-shortcut">Del</span>
+                  <span>Usuń kabel</span><span className="ctx-menu-shortcut">Del</span>
+                </button>
+              ) : readOnly ? (
+                <button className="ctx-menu-item" onClick={() => { engine?.fitToContent(true); setContextMenu(null); }}>
+                  <span>Dopasuj plan</span><span className="ctx-menu-shortcut">F</span>
                 </button>
               ) : (
                 <>
                   <button className="ctx-menu-item" onClick={() => { engine?.setTool('wall'); setContextMenu(null); }}>
-                    <span>🧱 Rysuj ścianę</span><span className="ctx-menu-shortcut">W</span>
+                    <span>Rysuj ścianę</span><span className="ctx-menu-shortcut">W</span>
                   </button>
                   <button className="ctx-menu-item" onClick={() => { engine?.setTool('cable'); setContextMenu(null); }}>
-                    <span>🔌 Połącz kablem</span><span className="ctx-menu-shortcut">C</span>
+                    <span>Połącz kablem</span><span className="ctx-menu-shortcut">C</span>
                   </button>
                   <div className="ctx-menu-divider" />
                   <button className="ctx-menu-item" onClick={() => { engine?.pasteClipboard(); setContextMenu(null); }}>
-                    <span>Wklej ze schowka</span><span className="ctx-menu-shortcut">Ctrl+V</span>
+                    <span>Wklej</span><span className="ctx-menu-shortcut">Ctrl+V</span>
                   </button>
                   <div className="ctx-menu-divider" />
                   <button className="ctx-menu-item" onClick={() => { engine?.fitToContent(true); setContextMenu(null); }}>
@@ -995,6 +1050,7 @@ export const App: React.FC = () => {
           onDelete={() => engine?.removeSelected()}
           onAlign={(dir) => engine?.alignSelected(dir)}
           onDistribute={(axis) => engine?.distributeSelected(axis)}
+          readOnly={readOnly}
         />
       </main>
 
@@ -1003,9 +1059,14 @@ export const App: React.FC = () => {
         elements={allElements}
         onClose={() => setInventoryOpen(false)}
         onFocusElement={(id) => engine?.focusElement(id)}
-        onRemoveElement={(id) => engine?.removeElement(id)}
+        onRemoveElement={(id) => { if (!readOnly) engine?.removeElement(id); }}
         onExportCSV={() => exportInventoryToCSV(allElements)}
+        readOnly={readOnly}
       />
+      {session.user && (
+        <UsersModal open={usersOpen} currentUser={session.user} onClose={() => setUsersOpen(false)} />
+      )}
+      <HelpInfoModal open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   );
 };

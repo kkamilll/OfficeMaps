@@ -68,10 +68,12 @@ export function setSessionCookie(req: Request, res: Response, token: string, exp
   });
 }
 
-export function clearSessionCookie(res: Response) {
+export function clearSessionCookie(req: Request, res: Response) {
+  const isSecure = req.secure || process.env.COOKIE_SECURE === 'true';
   res.clearCookie(SESSION_COOKIE_NAME, {
     httpOnly: true,
     sameSite: 'lax',
+    secure: isSecure,
     path: '/'
   });
 }
@@ -117,6 +119,22 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
   req.user = session.user;
   req.csrfToken = session.csrfToken;
   req.sessionTokenHash = session.tokenHash;
+  next();
+}
+
+export function requireWriteAccess(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!req.user || (req.user.role !== 'admin' && req.user.role !== 'editor')) {
+    res.status(403).json({ error: 'Twoje konto ma wyłącznie uprawnienia do podglądu (Viewer).' });
+    return;
+  }
+  next();
+}
+
+export function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!req.user || req.user.role !== 'admin') {
+    res.status(403).json({ error: 'Wymagane uprawnienia administratora.' });
+    return;
+  }
   next();
 }
 

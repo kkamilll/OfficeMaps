@@ -11,7 +11,8 @@
     "build:client": "tsc -p tsconfig.json --noEmit && vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "build": "npm run build:client && npm run build:server",
-    "start": "node dist-server/index.js"
+    "start": "node dist-server/index.js",
+    "reset-auth": "node -e \"const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.env.DB_PATH||'data/office-maps.db');db.exec('DELETE FROM sessions; DELETE FROM users;');db.close();console.log('Konto zresetowane — odśwież aplikację, aby ustawić nowe hasło.');\""
   },
   "dependencies": {
     "cookie-parser": "^1.4.7",

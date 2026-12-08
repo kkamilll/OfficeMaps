@@ -95,10 +95,19 @@ export interface RoomStatePayload {
   scale?: number;
 }
 
+export type UserRole = 'admin' | 'editor' | 'viewer';
+
 export interface AuthUser {
   id: number;
   username: string;
-  role: string;
+  role: UserRole;
+}
+
+export interface ManagedUser {
+  id: number;
+  username: string;
+  role: UserRole;
+  createdAt: string;
 }
 
 export interface AuthSessionState {

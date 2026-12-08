@@ -4,6 +4,7 @@ import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { db, DB_PATH } from './db.js';
@@ -16,6 +17,8 @@ import {
   clearSessionCookie,
   getSessionFromRequest,
   requireAuth,
+  requireWriteAccess,
+  requireAdmin,
   requireCsrf,
   type AuthedRequest
 } from './security.js';
@@ -24,12 +27,15 @@ import {
   AuthLoginSchema,
   BuildingCreateSchema,
   BuildingUpdateSchema,
+  ChangeOwnPasswordSchema,
   FloorCreateSchema,
   FloorUpdateSchema,
   IdSchema,
   RoomIdSchema,
   RoomsListSchema,
-  RoomStateSchema
+  RoomStateSchema,
+  UserCreateSchema,
+  UserUpdateSchema
 } from './schemas.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -41,12 +47,23 @@ const IT_ASSET_TYPES = new Set([
   'pc_workstation',
   'laptop',
   'dual_monitor',
+  'ultrawide_setup',
+  'all_in_one',
+  'pos_terminal',
   'server_rack',
   'network_switch',
+  'router_firewall',
+  'patch_panel',
+  'nas_storage',
   'wifi_ap',
   'ups_battery',
   'printer',
-  'voip_phone'
+  'plotter',
+  'voip_phone',
+  'tv_display',
+  'cctv_camera',
+  'access_reader',
+  'ac_unit'
 ]);
 
 const app = express();
@@ -126,6 +143,16 @@ app.post('/api/auth/setup', authLimiter, (req, res) => {
     res.status(403).json({ error: 'Konto administratora zostało już skonfigurowane.' });
     return;
   }
+  const requiredSetupToken = process.env.SETUP_TOKEN;
+  if (requiredSetupToken) {
+    const provided = String(req.get('x-setup-token') || req.body?.setupToken || '');
+    const a = Buffer.from(provided);
+    const b = Buffer.from(requiredSetupToken);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(403).json({ error: 'Wymagany prawidłowy token instalacyjny (SETUP_TOKEN).' });
+      return;
+    }
+  }
   const parsed = AuthSetupSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Nieprawidłowe dane.' });
@@ -180,8 +207,121 @@ app.post('/api/auth/logout', requireAuth, requireCsrf, (req: AuthedRequest, res)
   if (req.sessionTokenHash) {
     db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(req.sessionTokenHash);
   }
-  clearSessionCookie(res);
+  clearSessionCookie(req, res);
   res.json({ ok: true });
+});
+
+app.post('/api/auth/change-password', requireAuth, requireCsrf, (req: AuthedRequest, res) => {
+  const parsed = ChangeOwnPasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Nieprawidłowe dane.' });
+    return;
+  }
+  const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user!.id) as
+    | { password_hash: string }
+    | undefined;
+  if (!row || !verifyPassword(parsed.data.currentPassword, row.password_hash)) {
+    res.status(401).json({ error: 'Obecne hasło jest nieprawidłowe.' });
+    return;
+  }
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
+    hashPassword(parsed.data.newPassword),
+    req.user!.id
+  );
+  if (req.sessionTokenHash) {
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(
+      req.user!.id,
+      req.sessionTokenHash
+    );
+  }
+  res.json({ success: true });
+});
+
+// --- ZARZĄDZANIE KONTAMI UŻYTKOWNIKÓW (TYLKO ADMIN) ---
+app.get('/api/users', requireAuth, requireAdmin, (_req, res) => {
+  const users = db
+    .prepare('SELECT id, username, role, created_at as createdAt FROM users ORDER BY id ASC')
+    .all();
+  res.json({ users });
+});
+
+app.post('/api/users', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const parsed = UserCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Nieprawidłowe dane konta.' });
+    return;
+  }
+  const { username, password, role } = parsed.data;
+  const exists = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
+  if (exists) {
+    res.status(409).json({ error: 'Użytkownik o takim loginie już istnieje.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const result = db
+    .prepare('INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)')
+    .run(username, hashPassword(password), role, now);
+
+  res.status(201).json({
+    id: Number(result.lastInsertRowid),
+    username,
+    role,
+    createdAt: now
+  });
+});
+
+app.put('/api/users/:id', requireAuth, requireAdmin, requireCsrf, (req: AuthedRequest, res) => {
+  const targetId = Number(req.params.id);
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    res.status(400).json({ error: 'Nieprawidłowe ID użytkownika.' });
+    return;
+  }
+  const parsed = UserUpdateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Nieprawidłowe dane.' });
+    return;
+  }
+
+  const target = db.prepare('SELECT id, role FROM users WHERE id = ?').get(targetId) as
+    | { id: number; role: string }
+    | undefined;
+  if (!target) {
+    res.status(404).json({ error: 'Nie znaleziono użytkownika.' });
+    return;
+  }
+
+  // Ochrona przed odebraniem uprawnień ostatniemu administratorowi
+  if (parsed.data.role && parsed.data.role !== 'admin' && target.role === 'admin') {
+    const adminCount = db.prepare("SELECT COUNT(*) as cnt FROM users WHERE role = 'admin'").get() as { cnt: number };
+    if (adminCount.cnt <= 1) {
+      res.status(400).json({ error: 'Nie można odebrać roli ostatniemu administratorowi.' });
+      return;
+    }
+  }
+
+  if (parsed.data.role) {
+    db.prepare('UPDATE users SET role = ? WHERE id = ?').run(parsed.data.role, targetId);
+  }
+  if (parsed.data.password) {
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(parsed.data.password), targetId);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(targetId);
+  }
+
+  res.json({ success: true });
+});
+
+app.delete('/api/users/:id', requireAuth, requireAdmin, requireCsrf, (req: AuthedRequest, res) => {
+  const targetId = Number(req.params.id);
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    res.status(400).json({ error: 'Nieprawidłowe ID użytkownika.' });
+    return;
+  }
+  if (req.user?.id === targetId) {
+    res.status(400).json({ error: 'Nie możesz usunąć własnego, aktualnie zalogowanego konta.' });
+    return;
+  }
+  db.prepare('DELETE FROM users WHERE id = ?').run(targetId);
+  res.json({ success: true });
 });
 
 // --- STRONA BUDYNKÓW I PIĘTER (OVERVIEW + STATYSTYKI + MINIATURY) ---
@@ -360,7 +500,7 @@ app.get('/api/search', requireAuth, (req, res) => {
 });
 
 // --- CRUD BUDYNKÓW ---
-app.post('/api/buildings', requireAuth, requireCsrf, (req, res) => {
+app.post('/api/buildings', requireAuth, requireWriteAccess, requireCsrf, (req, res) => {
   const parsed = BuildingCreateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Nieprawidłowe dane budynku.' });
@@ -375,7 +515,7 @@ app.post('/api/buildings', requireAuth, requireCsrf, (req, res) => {
   res.status(201).json({ id, ...parsed.data, updatedAt: now, floors: [] });
 });
 
-app.put('/api/buildings/:id', requireAuth, requireCsrf, (req, res) => {
+app.put('/api/buildings/:id', requireAuth, requireWriteAccess, requireCsrf, (req, res) => {
   const idParsed = IdSchema.safeParse(req.params.id);
   const bodyParsed = BuildingUpdateSchema.safeParse(req.body);
   if (!idParsed.success || !bodyParsed.success) {
@@ -403,7 +543,7 @@ app.put('/api/buildings/:id', requireAuth, requireCsrf, (req, res) => {
   res.json({ success: true });
 });
 
-app.delete('/api/buildings/:id', requireAuth, requireCsrf, (req, res) => {
+app.delete('/api/buildings/:id', requireAuth, requireWriteAccess, requireCsrf, (req, res) => {
   const idParsed = IdSchema.safeParse(req.params.id);
   if (!idParsed.success) {
     res.status(400).json({ error: 'Nieprawidłowy ID budynku.' });
@@ -428,7 +568,7 @@ app.delete('/api/buildings/:id', requireAuth, requireCsrf, (req, res) => {
 });
 
 // --- CRUD PIĘTER / POMIESZCZEŃ ---
-app.post('/api/floors', requireAuth, requireCsrf, (req, res) => {
+app.post('/api/floors', requireAuth, requireWriteAccess, requireCsrf, (req, res) => {
   const parsed = FloorCreateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Nieprawidłowe dane piętra.' });
@@ -471,7 +611,7 @@ app.post('/api/floors', requireAuth, requireCsrf, (req, res) => {
   }
 });
 
-app.put('/api/floors/:roomId', requireAuth, requireCsrf, (req, res) => {
+app.put('/api/floors/:roomId', requireAuth, requireWriteAccess, requireCsrf, (req, res) => {
   const idParsed = RoomIdSchema.safeParse(req.params.roomId);
   const bodyParsed = FloorUpdateSchema.safeParse(req.body);
   if (!idParsed.success || !bodyParsed.success) {
@@ -512,7 +652,7 @@ app.get('/api/rooms', requireAuth, (_req, res) => {
   res.json(rows);
 });
 
-app.post('/api/rooms', requireAuth, requireCsrf, (req, res) => {
+app.post('/api/rooms', requireAuth, requireWriteAccess, requireCsrf, (req, res) => {
   const parsed = RoomsListSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Nieprawidłowa lista pomieszczeń.' });
@@ -536,7 +676,7 @@ app.post('/api/rooms', requireAuth, requireCsrf, (req, res) => {
   }
 });
 
-app.delete('/api/rooms/:roomId', requireAuth, requireCsrf, (req, res) => {
+app.delete('/api/rooms/:roomId', requireAuth, requireWriteAccess, requireCsrf, (req, res) => {
   const idParsed = RoomIdSchema.safeParse(req.params.roomId);
   if (!idParsed.success) {
     res.status(400).json({ error: 'Nieprawidłowy ID pomieszczenia.' });
@@ -571,7 +711,7 @@ app.get('/api/room/:roomId', requireAuth, (req, res) => {
   }
 });
 
-app.post('/api/room/:roomId', requireAuth, requireCsrf, (req, res) => {
+app.post('/api/room/:roomId', requireAuth, requireWriteAccess, requireCsrf, (req, res) => {
   const idParsed = RoomIdSchema.safeParse(req.params.roomId);
   if (!idParsed.success) {
     res.status(400).json({ error: 'Nieprawidłowy ID pomieszczenia.' });

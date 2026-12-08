@@ -18,6 +18,29 @@ export const AuthLoginSchema = z.object({
   password: z.string().min(1).max(128)
 });
 
+export const UserRoleSchema = z.enum(['admin', 'editor', 'viewer']);
+
+export const UserCreateSchema = z.object({
+  username: z
+    .string()
+    .trim()
+    .min(3, 'Login musi mieć min. 3 znaki')
+    .max(32, 'Login może mieć maks. 32 znaki')
+    .regex(/^[a-zA-Z0-9_.-]+$/, 'Dozwolone tylko litery, cyfry oraz znaki _ . -'),
+  password: z.string().min(8, 'Hasło musi mieć co najmniej 8 znaków').max(128),
+  role: UserRoleSchema.default('editor')
+});
+
+export const UserUpdateSchema = z.object({
+  role: UserRoleSchema.optional(),
+  password: z.string().min(8, 'Hasło musi mieć co najmniej 8 znaków').max(128).optional()
+});
+
+export const ChangeOwnPasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  newPassword: z.string().min(8, 'Nowe hasło musi mieć co najmniej 8 znaków').max(128)
+});
+
 export const IdSchema = z
   .string()
   .min(1)
